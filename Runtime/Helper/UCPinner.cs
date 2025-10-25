@@ -74,22 +74,47 @@ namespace UCloth
             //TODO: We need to set the capacity here to fit all nodes either way - maybe keep it an array?
             _simData.pinnedPositions = new NativeParallelHashMap<ushort, float3>(_simData.cPositions.Length, Allocator.Persistent);
 
-            // Sort the pin colliders from smallest to biggest, so small colliders override big ones
-            _colliders = _scheduler.pinColliders.Where(x => x.enabled && x.gameObject.activeInHierarchy).OrderBy(x => x.bounds.size.magnitude).ToList();
+            RefreshPinData();
+        }
 
-            // Create pin data for every collider
+        /// <summary>
+        /// Refreshes pin data when colliders change. Recalculates which vertices should be pinned.
+        /// </summary>
+        internal void RefreshPinData()
+        {
+            if (_simData == null)
+                return;
+
+            // Clear existing pin data
+            foreach (var data in _pinData.Values)
+            {
+                data.pinnedNodeIds.Clear();
+                data.relativePositions.Clear();
+            }
+            _pinData.Clear();
+
+            // Clear simulation pin data
+            _simData.pinnedPositions.Clear();
+
+            // Re-filter and sort the pin colliders from smallest to biggest, so small colliders override big ones
+            _colliders = _scheduler.pinColliders.Where(x => x != null && x.enabled && x.gameObject.activeInHierarchy).OrderBy(x => x.bounds.size.magnitude).ToList();
+
+            // Create pin data for every active collider
             for (int i = 0; i < _colliders.Count; i++)
             {
                 var collider = _colliders[i];
                 _pinData.Add(collider, new(collider.transform));
             }
 
+            // Reset all vertex weights to unpinned
+            for (int i = 0; i < _simData.reciprocalWeight.Length; i++)
+            {
+                _simData.reciprocalWeight[i] = 1f;
+            }
+
             // Then assign nodes to colliders
             for (ushort i = 0; i < _simData.reciprocalWeight.Length; i++)
             {
-                // Set initial weight
-                _simData.reciprocalWeight[i] = 1f;
-
                 float3 position = _simData.cPositions[i];
                 foreach (var collider in _colliders)
                 {
@@ -110,7 +135,11 @@ namespace UCloth
             }
 
             // There might be edges which are fully pinned. There's no point computing those, so we discard them
+            // Note: This is safe to call during runtime as long as no simulation jobs are running
             RemoveUnusedEdges();
+            
+            // Apply the modified data
+            _simData.ApplyModifiedData();
         }
 
         /// <summary>

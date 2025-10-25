@@ -55,6 +55,10 @@ namespace UCloth
         private UCPinner _ucPinner;
 
         private MeshRenderer _meshRenderer;
+        
+        // Pin collider change detection
+        private int _lastPinColliderCount;
+        private List<bool> _lastPinColliderStates;
         internal UCMeshData initialMeshData;
         internal NativeReference<UCAutoOptimizeData> optimizationData;
 
@@ -94,6 +98,10 @@ namespace UCloth
             _ucColliderTracker = new();
 
             _meshRenderer = GetComponent<MeshRenderer>();
+            
+            // Initialize pin collider state tracking
+            UpdatePinColliderState();
+            
             InitializeTimer();
         }
 
@@ -151,6 +159,18 @@ namespace UCloth
             // If sim data not created successfully
             if (simData == null)
                 return;
+
+            // Check if pin colliders have changed and refresh pins if needed
+            // Skip during first frame to avoid initialization issues
+            if (!_firstFrame && HasPinCollidersChanged())
+            {
+                // Complete any pending jobs before modifying pin data
+                _job?.Complete();
+                _normalRecompute?.Complete();
+                
+                _ucPinner.RefreshPinData();
+                UpdatePinColliderState();
+            }
 
             // If possible, we start this work early, however this can increase latency
             if (!qualityProperties.minimizeLatency)
@@ -501,6 +521,62 @@ namespace UCloth
             collisionProperties.selfCollisionStiffness = math.max(0, collisionProperties.selfCollisionStiffness);
             collisionProperties.selfCollisionFriction = math.max(0, collisionProperties.selfCollisionFriction);
             collisionProperties.gridDensity = math.max(0, collisionProperties.gridDensity);
+        }
+
+        /// <summary>
+        /// Checks if pin colliders have changed (count, enabled state, or active hierarchy).
+        /// </summary>
+        private bool HasPinCollidersChanged()
+        {
+            // Handle null pin colliders list
+            if (pinColliders == null)
+            {
+                return _lastPinColliderCount > 0;
+            }
+
+            // Check if count changed
+            if (pinColliders.Count != _lastPinColliderCount)
+                return true;
+
+            // Check if any collider's enabled state or active hierarchy changed
+            for (int i = 0; i < pinColliders.Count; i++)
+            {
+                if (pinColliders[i] == null)
+                {
+                    // If we had a non-null state before, this is a change
+                    if (i < _lastPinColliderStates.Count && _lastPinColliderStates[i])
+                        return true;
+                    continue;
+                }
+                    
+                bool currentState = pinColliders[i].enabled && pinColliders[i].gameObject.activeInHierarchy;
+                if (i >= _lastPinColliderStates.Count || _lastPinColliderStates[i] != currentState)
+                    return true;
+            }
+
+            return false;
+        }
+
+        /// <summary>
+        /// Updates the stored state of pin colliders for change detection.
+        /// </summary>
+        private void UpdatePinColliderState()
+        {
+            if (pinColliders == null)
+            {
+                _lastPinColliderCount = 0;
+                _lastPinColliderStates = new List<bool>();
+                return;
+            }
+
+            _lastPinColliderCount = pinColliders.Count;
+            _lastPinColliderStates = new List<bool>(pinColliders.Count);
+            
+            for (int i = 0; i < pinColliders.Count; i++)
+            {
+                bool state = pinColliders[i] != null && pinColliders[i].enabled && pinColliders[i].gameObject.activeInHierarchy;
+                _lastPinColliderStates.Add(state);
+            }
         }
 
 
